@@ -1,0 +1,62 @@
+# Temporary, fork-only: run davinci-app-test 20 times on a GitHub macOS runner
+# for issue #399. Lives only on the ci/issue-399-app-test-20x branch of the
+# fork; never part of the pull request.
+name: app-test-20x
+
+on:
+  push:
+    branches: [ci/issue-399-app-test-20x]
+
+permissions:
+  contents: read
+
+jobs:
+  runs:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      ZIG_VERSION: 0.17.1
+      ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Zig (same as check.yml)
+        run: |
+          set -eu
+          name="zig-aarch64-macos-$ZIG_VERSION"
+          archive="$RUNNER_TEMP/$name.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --retry 3 --output "$archive" \
+            "https://ziglang.org/download/$ZIG_VERSION/$name.tar.xz"
+          echo "$ZIG_SHA256  $archive" | shasum -a 256 --check --strict
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          set -eu
+          zig build
+          (cd macos && swift build --product davinci-app-test)
+
+      - name: Run davinci-app-test 20 times
+        run: |
+          set -u
+          pass=0
+          for i in $(seq 1 20); do
+            out=$(macos/.build/debug/davinci-app-test 2>&1)
+            lines=$(printf '%s\n' "$out" | grep 'isolation: hostile file navigation')
+            echo "run $i:"; printf '%s\n' "$lines"
+            if printf '%s\n' "$lines" | grep -q 'FAIL'; then
+              echo "::error::run $i failed the file navigation check"
+            elif [ "$(printf '%s\n' "$lines" | grep -c .)" -lt 2 ]; then
+              echo "::error::run $i did not report both file navigation checks"
+            else
+              pass=$((pass + 1))
+            fi
+            echo "all FAIL lines this run (others may come from #603):"
+            printf '%s\n' "$out" | grep 'FAIL' || echo "  none"
+          done
+          echo "file navigation checks passed in $pass of 20 runs"
+          [ "$pass" -eq 20 ]
