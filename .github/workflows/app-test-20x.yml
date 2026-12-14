@@ -42,7 +42,7 @@ jobs:
 
       - name: Run davinci-app-test 20 times
         run: |
-          set -u
+          set +eu
           pass=0
           for i in $(seq 1 20); do
             out=$(macos/.build/debug/davinci-app-test 2>&1)
